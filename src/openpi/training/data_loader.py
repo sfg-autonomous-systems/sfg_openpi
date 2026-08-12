@@ -7,9 +7,15 @@ from typing import Literal, Protocol, SupportsIndex, TypeVar
 
 import jax
 import jax.numpy as jnp
-import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
 import numpy as np
 import torch
+
+try:
+    # LeRobot <= 0.1.x
+    import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
+except ModuleNotFoundError:
+    # LeRobot >= 0.3.x
+    import lerobot.datasets.lerobot_dataset as lerobot_dataset
 
 import openpi.models.model as _model
 import openpi.training.config as _config
@@ -137,13 +143,29 @@ def create_torch_dataset(
     if repo_id == "fake":
         return FakeDataset(model_config, num_samples=1024)
 
-    dataset_meta = lerobot_dataset.LeRobotDatasetMetadata(repo_id)
+    print(f"Resolving dataset metadata for {repo_id} (root={data_config.root!r})...")
+    dataset_meta = lerobot_dataset.LeRobotDatasetMetadata(repo_id, root=data_config.root)
+    print(
+        "Metadata loaded: "
+        f"root={dataset_meta.root!s}, fps={dataset_meta.fps}, "
+        f"episodes={dataset_meta.total_episodes}, frames={dataset_meta.total_frames}, "
+        f"stats_present={dataset_meta.stats is not None}, tasks_present={dataset_meta.tasks is not None}"
+    )
+    print(f"Constructing dataset for {repo_id} (root={data_config.root!r})...")
     dataset = lerobot_dataset.LeRobotDataset(
         data_config.repo_id,
+        root=data_config.root,
         delta_timestamps={
             key: [t / dataset_meta.fps for t in range(action_horizon)] for key in data_config.action_sequence_keys
         },
     )
+    print(
+        "Dataset constructed: "
+        f"root={dataset.root!s}, meta_root={dataset.meta.root!s}, "
+        f"episodes={dataset.meta.total_episodes}, frames={dataset.meta.total_frames}, "
+        f"reader_ready={getattr(dataset, 'reader', None) is not None}"
+    )
+    print(f"Dataset probes: fps={dataset.fps}, num_episodes={dataset.num_episodes}, num_frames={dataset.num_frames}")
 
     if data_config.prompt_from_task:
         dataset = TransformedDataset(dataset, [_transforms.PromptFromLeRobotTask(dataset_meta.tasks)])
