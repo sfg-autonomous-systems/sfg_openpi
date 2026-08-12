@@ -1,7 +1,7 @@
 from collections.abc import Callable, Mapping, Sequence
 import dataclasses
 import re
-from typing import Protocol, TypeAlias, TypeVar, runtime_checkable
+from typing import Any, Protocol, TypeAlias, TypeVar, runtime_checkable
 
 import flax.traverse_util as traverse_util
 import jax
@@ -310,15 +310,30 @@ class ExtractFASTActions(DataTransformFn):
 class PromptFromLeRobotTask(DataTransformFn):
     """Extracts a prompt from the current LeRobot dataset task."""
 
-    # Contains the LeRobot dataset tasks (dataset.meta.tasks).
-    tasks: dict[int, str]
+    # Contains LeRobot dataset tasks (old API: dict[int, str], new API: DataFrame-like table).
+    tasks: Any
 
     def __call__(self, data: DataDict) -> DataDict:
         if "task_index" not in data:
             raise ValueError('Cannot extract prompt without "task_index"')
 
         task_index = int(data["task_index"])
-        if (prompt := self.tasks.get(task_index)) is None:
+
+        prompt = None
+        if isinstance(self.tasks, dict):
+            prompt = self.tasks.get(task_index)
+            if prompt is None:
+                prompt = self.tasks.get(str(task_index))
+        else:
+            # LeRobot >= 0.4 can expose tasks as a DataFrame indexed by prompt text
+            # with an integer "task_index" column.
+            columns = getattr(self.tasks, "columns", None)
+            if columns is not None and "task_index" in columns:
+                matches = self.tasks[self.tasks["task_index"] == task_index]
+                if len(matches) > 0:
+                    prompt = str(matches.index[0])
+
+        if prompt is None:
             raise ValueError(f"{task_index=} not found in task mapping: {self.tasks}")
 
         return {**data, "prompt": prompt}
